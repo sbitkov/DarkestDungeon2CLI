@@ -49,6 +49,28 @@ namespace DD2Bridge
             }
 
             SkillInstance skillInstance = actor.GetCombatSkillInstance(skillId);
+            // Diagnostic-only lookup: do not infer a base skill by deleting
+            // "_u" for gameplay. Probe and log whether this candidate is
+            // actually present and what the actor reports as its base ID.
+            if (skillInstance == null &&
+                skillId.EndsWith("_u", StringComparison.Ordinal))
+            {
+                string candidateId = skillId.Substring(0, skillId.Length - 2);
+                SkillInstance candidateInstance =
+                    actor.GetCombatSkillInstance(candidateId);
+                string candidateResolvedBase = candidateInstance == null
+                    ? string.Empty
+                    : actor.GetCombatBaseSkillId(candidateInstance);
+                Logger.LogInfo(
+                    $"INN MASTERY DIAG: lookup_candidate " +
+                    $"actor={actor.ActorGuid} " +
+                    $"path='{(actor.ActorDataPath == null ? string.Empty : actor.ActorDataPath.Id)}' " +
+                    $"upgrade_skill='{skillId}' " +
+                    $"candidate_base='{candidateId}' " +
+                    $"candidate_present={candidateInstance != null} " +
+                    $"candidate_resolved_base='{candidateResolvedBase}' " +
+                    $"candidate_upgraded={(candidateInstance == null ? "unknown" : candidateInstance.GetIsUpgraded().ToString())}");
+            }
             string baseSkillId = skillId;
             bool upgraded = false;
 

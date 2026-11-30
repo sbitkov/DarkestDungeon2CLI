@@ -39,6 +39,30 @@ namespace DD2Bridge
                 InnFeatureType.TRAINER);
         }
 
+        // Mastery selection exposes upgrade/unlock IDs. The actor stores
+        // live combat skills under their non-upgraded IDs, including
+        // path-specific suffixes such as _p2 or _p3.
+        private SkillInstance ResolveInnMasterySkillInstance(
+            ActorInstance actor,
+            string offeredSkillId)
+        {
+            if (actor == null || string.IsNullOrEmpty(offeredSkillId))
+            {
+                return null;
+            }
+
+            SkillInstance instance = actor.GetCombatSkillInstance(offeredSkillId);
+            if (instance == null &&
+                offeredSkillId.EndsWith("_u", StringComparison.Ordinal))
+            {
+                string installedSkillId =
+                    offeredSkillId.Substring(0, offeredSkillId.Length - 2);
+                instance = actor.GetCombatSkillInstance(installedSkillId);
+            }
+
+            return instance;
+        }
+
         private JObject BuildInnMasterySkillJson(
             ActorInstance actor,
             string skillId)
@@ -48,7 +72,7 @@ namespace DD2Bridge
                 return null;
             }
 
-            SkillInstance skillInstance = actor.GetCombatSkillInstance(skillId);
+            SkillInstance skillInstance = ResolveInnMasterySkillInstance(actor, skillId);
             string baseSkillId = skillId;
             bool upgraded = false;
 
@@ -69,8 +93,10 @@ namespace DD2Bridge
                 upgradeUnlock == null ? string.Empty : upgradeUnlock.m_Id;
 
             bool canAfford =
+                skillInstance != null &&
                 !upgraded &&
                 upgradeUnlock != null &&
+                upgradeUnlock.CostDefinition != null &&
                 CostCalculation.CanAffordCost(upgradeUnlock.CostDefinition) &&
                 Singleton<GameTypeMgr>.Instance.RunValues.GetValue(
                     RunValueType.HERO_UPGRADE_POINTS) > 0f;
@@ -226,7 +252,7 @@ namespace DD2Bridge
                 return false;
             }
 
-            SkillInstance current = actor.GetCombatSkillInstance(skillId);
+            SkillInstance current = ResolveInnMasterySkillInstance(actor, skillId);
             if (current == null || current.GetIsUpgraded())
             {
                 return false;

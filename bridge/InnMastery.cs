@@ -39,6 +39,30 @@ namespace DD2Bridge
                 InnFeatureType.TRAINER);
         }
 
+        // Upgrade-selection IDs identify unlocks, not necessarily the skill
+        // instance installed on a hero. Path-specific variants preserve
+        // their _pN suffix when the final upgrade-only _u is removed.
+        private SkillInstance ResolveInnMasterySkillInstance(
+            ActorInstance actor,
+            string offeredSkillId)
+        {
+            if (actor == null || string.IsNullOrEmpty(offeredSkillId))
+            {
+                return null;
+            }
+
+            SkillInstance instance = actor.GetCombatSkillInstance(offeredSkillId);
+            if (instance == null &&
+                offeredSkillId.EndsWith("_u", StringComparison.Ordinal))
+            {
+                string installedSkillId =
+                    offeredSkillId.Substring(0, offeredSkillId.Length - 2);
+                instance = actor.GetCombatSkillInstance(installedSkillId);
+            }
+
+            return instance;
+        }
+
         private JObject BuildInnMasterySkillJson(
             ActorInstance actor,
             string skillId)
@@ -48,7 +72,7 @@ namespace DD2Bridge
                 return null;
             }
 
-            SkillInstance skillInstance = actor.GetCombatSkillInstance(skillId);
+            SkillInstance skillInstance = ResolveInnMasterySkillInstance(actor, skillId);
             // Diagnostic-only lookup: do not infer a base skill by deleting
             // "_u" for gameplay. Probe and log whether this candidate is
             // actually present and what the actor reports as its base ID.
@@ -91,8 +115,10 @@ namespace DD2Bridge
                 upgradeUnlock == null ? string.Empty : upgradeUnlock.m_Id;
 
             bool canAfford =
+                skillInstance != null &&
                 !upgraded &&
                 upgradeUnlock != null &&
+                upgradeUnlock.CostDefinition != null &&
                 CostCalculation.CanAffordCost(upgradeUnlock.CostDefinition) &&
                 Singleton<GameTypeMgr>.Instance.RunValues.GetValue(
                     RunValueType.HERO_UPGRADE_POINTS) > 0f;
@@ -255,7 +281,7 @@ namespace DD2Bridge
             string pathId = actor.ActorDataPath == null
                 ? string.Empty
                 : actor.ActorDataPath.Id;
-            SkillInstance current = actor.GetCombatSkillInstance(skillId);
+            SkillInstance current = ResolveInnMasterySkillInstance(actor, skillId);
             if (current == null)
             {
                 Logger.LogWarning(

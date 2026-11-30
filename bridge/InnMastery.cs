@@ -223,28 +223,66 @@ namespace DD2Bridge
         {
             if (actor == null || string.IsNullOrEmpty(skillId))
             {
+                Logger.LogWarning(
+                    "INN MASTERY DIAG: rejected invalid actor or skill ID");
                 return false;
             }
 
+            // Diagnostic-only instrumentation. Do not change the game-facing
+            // error or the upgrade/spend logic until the cause is confirmed.
+            string pathId = actor.ActorDataPath == null
+                ? string.Empty
+                : actor.ActorDataPath.Id;
             SkillInstance current = actor.GetCombatSkillInstance(skillId);
-            if (current == null || current.GetIsUpgraded())
+            if (current == null)
             {
+                Logger.LogWarning(
+                    $"INN MASTERY DIAG: failure=skill_instance_missing " +
+                    $"actor={actor.ActorGuid} path='{pathId}' " +
+                    $"skill='{skillId}' spend_cost={spendCost}");
+                return false;
+            }
+
+            if (current.GetIsUpgraded())
+            {
+                Logger.LogWarning(
+                    $"INN MASTERY DIAG: failure=already_upgraded " +
+                    $"actor={actor.ActorGuid} path='{pathId}' " +
+                    $"skill='{skillId}' spend_cost={spendCost}");
                 return false;
             }
 
             UnlockDefinition unlock = SkillUtils.GetUnlockFromSkillId(skillId);
             if (unlock == null)
             {
+                Logger.LogWarning(
+                    $"INN MASTERY DIAG: failure=unlock_missing " +
+                    $"actor={actor.ActorGuid} path='{pathId}' " +
+                    $"skill='{skillId}' spend_cost={spendCost}");
                 return false;
             }
 
-            if (spendCost &&
-                (unlock.CostDefinition == null ||
-                 !CostCalculation.AttemptSpendCost(
-                     unlock.CostDefinition,
-                     SourceType.STORE)))
+            if (spendCost)
             {
-                return false;
+                if (unlock.CostDefinition == null)
+                {
+                    Logger.LogWarning(
+                        $"INN MASTERY DIAG: failure=cost_definition_missing " +
+                        $"actor={actor.ActorGuid} path='{pathId}' " +
+                        $"skill='{skillId}' unlock='{unlock.m_Id}'");
+                    return false;
+                }
+
+                if (!CostCalculation.AttemptSpendCost(
+                    unlock.CostDefinition, SourceType.STORE))
+                {
+                    Logger.LogWarning(
+                        $"INN MASTERY DIAG: failure=spend_rejected " +
+                        $"actor={actor.ActorGuid} path='{pathId}' " +
+                        $"skill='{skillId}' unlock='{unlock.m_Id}' " +
+                        "cost_source=STORE");
+                    return false;
+                }
             }
 
             actor.UnlockSkill(unlock, SourceType.INN);
@@ -353,6 +391,15 @@ namespace DD2Bridge
 
             if (!ApplyInnMasteryUpgrade(actor, skillId, spendCost: true))
             {
+                Logger.LogWarning(
+                    $"INN MASTERY DIAG: primary upgrade rejected " +
+                    $"actor={actorGuid} " +
+                    $"path='{(actor.ActorDataPath == null ? string.Empty : actor.ActorDataPath.Id)}' " +
+                    $"requested_skill='{skillId}' " +
+                    $"reported_base='{before["base_skill_id"]}' " +
+                    $"reported_upgrade='{before["upgrade_skill_id"]}' " +
+                    $"can_upgrade={before["can_upgrade"]} " +
+                    $"mastery_points={Singleton<GameTypeMgr>.Instance.RunValues.GetValue(RunValueType.HERO_UPGRADE_POINTS)}");
                 request.Response =
                     $"ERROR: failed to upgrade skill '{skillId}'";
                 return;

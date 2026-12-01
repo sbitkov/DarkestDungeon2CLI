@@ -155,15 +155,14 @@ namespace DD2Bridge
                 return true;
             }
 
-            // In the Inn the player inventory is one tab of the persistent Inn
-            // hub, not a modal foreground decision surface.  The InventoryUiBhv
-            // may remain active/open while the Inn itself still owns the semantic
-            // frontend.  Do not let that tab mask State: inn.
-            //
-            // An overfilled inventory was handled above and remains authoritative
-            // because it genuinely blocks progression.
-            if (GameModeMgr.CurrentMode == GameModeType.INN)
+            // Inn and roadside store both show a persistent player inventory
+            // alongside their own native UI.  An ordinary inventory pane is
+            // not a modal choice and must not hide their real READY boundary.
+            // Overfill was handled above: it remains the blocking foreground.
+            if (GameModeMgr.CurrentMode == GameModeType.INN ||
+                GetStableStoreBoundary() != null)
             {
+                ResetInventoryBoundary();
                 return false;
             }
 

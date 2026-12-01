@@ -15,6 +15,7 @@ namespace DD2Bridge
     {
         private bool _inventoryReadySent;
         private UiScreenBhv _inventoryReadyScreen;
+        private string _inventoryLastReadySignature;
 
         private ItemInventory GetPlayerInventory()
         {
@@ -83,6 +84,21 @@ namespace DD2Bridge
         {
             _inventoryReadyScreen = null;
             _inventoryReadySent = false;
+            _inventoryLastReadySignature = null;
+        }
+
+        private static string GetInventoryReadySignature(JObject ready)
+        {
+            // Publish one READY per meaningful inventory state, not per probe.
+            // Overfill and inventory UI availability independently change the
+            // player's available actions; counts keep reported capacity fresh.
+            return string.Format(
+                "{0}|{1}|{2}|{3}|{4}",
+                (string)ready["frontend_state"],
+                (bool)ready["inventory_ui_open"],
+                (int)ready["inventory_limit"],
+                (int)ready["filled_slots"],
+                (int)ready["overfilled_count"]);
         }
 
         private JObject BuildInventoryReadyMessage()
@@ -162,13 +178,26 @@ namespace DD2Bridge
                 return false;
             }
 
-            if (_inventoryReadySent)
+            // A previously announced normal inventory must not suppress a
+            // later forced inventory_overfilled boundary. Also re-announce
+            // when the native UI opens and discard_item becomes available.
+            bool previouslySent = _inventoryReadySent;
+            UiScreenBhv previousScreen = _inventoryReadyScreen;
+            JObject ready = BuildInventoryReadyMessage();
+            string signature = GetInventoryReadySignature(ready);
+
+            if (previouslySent &&
+                ReferenceEquals(previousScreen, _inventoryReadyScreen) &&
+                signature == _inventoryLastReadySignature)
             {
+                // A transient UI probe can reset the ready latch even when the
+                // foreground semantics did not change.
+                _inventoryReadySent = true;
                 return true;
             }
 
-            JObject ready = BuildInventoryReadyMessage();
             _inventoryReadySent = true;
+            _inventoryLastReadySignature = signature;
             _hostReadyCatchupRequested = false;
 
             Logger.LogInfo(
@@ -190,6 +219,7 @@ namespace DD2Bridge
 
             JObject ready = BuildInventoryReadyMessage();
             _inventoryReadySent = true;
+            _inventoryLastReadySignature = GetInventoryReadySignature(ready);
 
             Logger.LogInfo(
                 $"READY catch-up: {ready["frontend_state"]}");

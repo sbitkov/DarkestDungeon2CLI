@@ -275,6 +275,13 @@ namespace DD2Bridge
 
             GameModeType mode = GameModeMgr.CurrentMode;
 
+            // The Lair next-battle decision is a modal combat presentation.
+            // It takes precedence over dormant combat/loot/road frontends.
+            if (ProcessLairProgressReady())
+            {
+                return;
+            }
+
             if (mode != GameModeType.EMBARK)
             {
                 _embarkReadySent = false;

@@ -117,6 +117,54 @@ class BridgeSessionTests(unittest.TestCase):
             "store",
         )
 
+    def test_inventory_query_keeps_last_ready(self):
+        class InventoryPipe(FakePipe):
+            def write(self, data):
+                self.writes.append(json.loads(data.decode("utf-8")))
+                self.inbox.put(("message", {
+                    "type": "inventory_state", "inventory_limit": 28,
+                    "filled_slots": 27, "overfilled_count": 0,
+                    "is_overfilled": False, "items": [],
+                }))
+                return len(data)
+
+        self.game.snapshot = {
+            "type": "ready", "frontend_state": "inventory",
+            "available_actions": [{"action": "inventory"}],
+        }
+        self.game.snapshot_sequence = 2
+        self.game.sequence = 2
+        self.game.pipe = InventoryPipe(self.game.inbox)
+        result = self.game._exchange("inventory")
+        self.assertEqual(result["response_kind"], "state_observed")
+        self.assertTrue(result["retry_safe"])
+        self.assertEqual(result["frontend_state"], "inventory")
+        self.assertEqual(result["frontend_state_source"], "last_observed")
+        self.assertEqual(self.game.snapshot_sequence, 2)
+        self.assertEqual(self.game.snapshot_status()["snapshot"]["type"], "ready")
+        self.assertEqual(self.game.status()["frontend_state"], "inventory")
+
+    def test_inventory_query_does_not_clear_stale_ready(self):
+        class InventoryPipe(FakePipe):
+            def write(self, data):
+                self.inbox.put(("message", {
+                    "type": "inventory_state", "inventory_limit": 28,
+                    "filled_slots": 31, "overfilled_count": 3,
+                    "is_overfilled": True,
+                }))
+                return len(data)
+
+        self.game.snapshot = {
+            "type": "ready", "frontend_state": "stagecoach_ready",
+        }
+        self.game.snapshot_stale = True
+        self.game.snapshot_sequence = 3
+        self.game.pipe = InventoryPipe(self.game.inbox)
+        result = self.game._exchange("inventory")
+        self.assertTrue(result["snapshot_stale"])
+        self.assertEqual(self.game.snapshot_sequence, 3)
+        self.assertEqual(result["frontend_state_source"], "last_observed")
+
     def test_timeout_after_side_effect_preserves_events_and_unknown_outcome(self):
         class UnconfirmedPipe(FakePipe):
             def write(self, data):

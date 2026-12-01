@@ -205,6 +205,22 @@ namespace DD2Bridge
                     });
             }
 
+            // The native loot screen has an inventory button. Expose it
+            // explicitly: querying inventory_state does not open that UI,
+            // while native discard requires its real item widgets.
+            CommonUiBhv commonUi =
+                SingletonMonoBehaviour<CommonUiBhv>.Instance;
+            if (commonUi != null &&
+                commonUi.GetCanShowPlayerInventory() &&
+                !commonUi.GetIsPlayerInventoryPresent())
+            {
+                actions.Add(new JObject
+                {
+                    ["action"] = "open_inventory",
+                    ["consumes_boundary"] = true
+                });
+            }
+
             actions.Add(
                 new JObject
                 {
@@ -271,6 +287,38 @@ namespace DD2Bridge
 
             QueueOutgoingMessage(ready);
             return true;
+        }
+
+        private void HandlePostCombatLootOpenInventory(BridgeRequest request)
+        {
+            PostCombatLootBoundary boundary = GetStablePostCombatLootBoundary();
+            if (boundary == null)
+            {
+                request.Response =
+                    "ERROR: post-combat loot is not at an interactive boundary";
+                return;
+            }
+
+            CommonUiBhv commonUi =
+                SingletonMonoBehaviour<CommonUiBhv>.Instance;
+            if (commonUi == null ||
+                !commonUi.GetCanShowPlayerInventory() ||
+                commonUi.GetIsPlayerInventoryPresent())
+            {
+                request.Response =
+                    "ERROR: player inventory cannot be opened in this loot state";
+                return;
+            }
+
+            Logger.LogInfo(
+                "COMMAND consumes READY boundary: post_combat_loot open_inventory");
+            _postCombatLootReadySent = true;
+            _hostReadyCatchupRequested = false;
+
+            // Native loot UI action, not an engine inventory mutation.
+            boundary.Controller.OnInventoryButtonPressed();
+            QueueActivityStatus("opening inventory from loot");
+            request.Response = "OK";
         }
 
         private void HandlePostCombatLootTakeItem(

@@ -35,6 +35,17 @@ namespace DD2Bridge
                 return null;
             }
 
+            // Avoid a global Unity object scan during regular combat/driving.
+            // CommonUiBhv knows whether the native modal screen exists.
+            if (!SingletonMonoBehaviour<CommonUiBhv>.HasInstance() ||
+                !SingletonMonoBehaviour<CommonUiBhv>.Instance
+                    .IsDungeonConfirmationDialogActive())
+            {
+                _lairChoiceInFlight = null;
+                ResetLairProgressBoundary();
+                return null;
+            }
+
             // The native dialog is a modal combat presentation, not a turn
             // selection. Validate the actual active screen before announcing it.
             if (_lairChoiceInFlight != null)

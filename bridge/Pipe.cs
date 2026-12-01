@@ -386,6 +386,10 @@ namespace DD2Bridge
             {
                 HandlePostCombatLootTakeAll(request);
             }
+            else if (request.Command == "post-combat-loot-open-inventory")
+            {
+                HandlePostCombatLootOpenInventory(request);
+            }
             else if (request.Command == "inventory-state")
             {
                 HandleInventoryState(request);
@@ -1972,6 +1976,16 @@ namespace DD2Bridge
                     {
                         Command = "post-combat-loot-take-item " + slot
                     });
+                return;
+            }
+
+            if (action == "open_inventory")
+            {
+                Logger.LogInfo("COMMAND post_combat_loot: open_inventory");
+                QueueIncomingRequest(new BridgeRequest
+                {
+                    Command = "post-combat-loot-open-inventory"
+                });
                 return;
             }
 

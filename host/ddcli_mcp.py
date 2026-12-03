@@ -78,13 +78,10 @@ class GameSession:
             self.activity = message.get("activity")
         if kind == "ready":
             self.activity = None
-        # An inn travelogue query is read-only. Its inn_travelogue_state
-        # payload contains journal entries, NOT a frontend decision boundary.
-        # It must not displace the last authoritative inn READY.
-        if isinstance(kind, str) and (
-            kind in ("ready", "state")
-            or (kind.endswith("_state") and kind != "inn_travelogue_state")
-        ):
+        # Data query snapshots (inventory_state, map_state, etc.) describe
+        # a subsystem, not the current decision boundary. They must never
+        # replace a previously observed READY or clear its stale marker.
+        if kind in ("ready", "state"):
             self.snapshot = message
             self.snapshot_sequence = self.sequence + 1
             self.snapshot_stale = False
@@ -153,7 +150,7 @@ class GameSession:
             self._connect()
             self._drain()
             start_sequence = self.sequence
-            read_only = action in ("state", "travelogue")
+            read_only = action in ("state", "travelogue", "inventory")
             # A write failure can occur after some bytes reached the pipe.
             # Treat it as an uncertain outcome, not as a safe failure.
             transport_failure = None
@@ -222,12 +219,7 @@ class GameSession:
                 m.get("type") in fresh_types for m in messages
             )
             current_frontend_observed = any(
-                m.get("type") in ("ready", "state")
-                or (
-                    str(m.get("type", "")).endswith("_state")
-                    and m.get("type") != "inn_travelogue_state"
-                )
-                for m in messages
+                m.get("type") in ("ready", "state") for m in messages
             )
             result = {
                 "messages": messages,

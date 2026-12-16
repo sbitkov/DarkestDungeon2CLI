@@ -148,6 +148,7 @@ namespace DD2Bridge
                 Singleton<GameTypeMgr>.Instance.PlayerInventory;
 
             bool hasValidLoot = false;
+            bool anySingleItemBlockedByCapacity = false;
             int slotCount = lootInventory.GetNumberOfTotalSlots();
 
             for (int slot = 0; slot < slotCount; slot++)
@@ -171,14 +172,27 @@ namespace DD2Bridge
                     playerInventory.CanAdd(definition, qty);
 
                 hasValidLoot = true;
+                if (!canTake && playerInventory != null)
+                {
+                    anySingleItemBlockedByCapacity = true;
+                }
 
+                // A single-item click uses CanAdd, while native Take All
+                // calls TryTakeAllFrom and supports player inventory overflow.
+                // Thus can_take=false does not mean the loot is unobtainable.
                 loot.Add(
                     new JObject
                     {
                         ["slot"] = slot,
                         ["item_id"] = definition.m_id,
                         ["qty"] = qty,
-                        ["can_take"] = canTake
+                        ["can_take"] = canTake,
+                        ["cannot_take_reason"] = canTake
+                            ? null
+                            : playerInventory == null
+                                ? "player_inventory_unavailable"
+                                : "insufficient_capacity_for_single_item",
+                        ["can_take_via_take_all"] = playerInventory != null
                     });
 
                 if (canTake)
@@ -201,6 +215,12 @@ namespace DD2Bridge
                     new JObject
                     {
                         ["action"] = "take_all",
+                        // Take All is the native overflow-capable path. If
+                        // capacity is exceeded, DD2 may leave loot UI open
+                        // while inventory overflow is resolved.
+                        ["supports_inventory_overflow"] = playerInventory != null,
+                        ["may_overfill_inventory"] = anySingleItemBlockedByCapacity,
+                        ["may_keep_loot_screen_open"] = anySingleItemBlockedByCapacity,
                         ["consumes_boundary"] = true
                     });
             }
@@ -319,11 +339,20 @@ namespace DD2Bridge
             ItemInventory playerInventory =
                 Singleton<GameTypeMgr>.Instance.PlayerInventory;
 
-            if (playerInventory == null ||
-                !playerInventory.CanAdd(definition, qty))
+            if (playerInventory == null)
             {
                 request.Response =
-                    $"ERROR: loot slot {slot} cannot currently be taken";
+                    "ERROR: player_inventory_unavailable; cannot take loot item";
+                return;
+            }
+
+            if (!playerInventory.CanAdd(definition, qty))
+            {
+                request.Response =
+                    "ERROR: insufficient_capacity_for_single_item; " +
+                    "individual item transfer is blocked by available stack/slot capacity. " +
+                    "Use take_all to collect loot through the native overflow-capable path, " +
+                    "or continue to leave remaining loot.";
                 return;
             }
 

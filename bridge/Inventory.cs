@@ -15,6 +15,7 @@ namespace DD2Bridge
     {
         private bool _inventoryReadySent;
         private UiScreenBhv _inventoryReadyScreen;
+        private string _inventoryLastReadySignature;
 
         private ItemInventory GetPlayerInventory()
         {
@@ -83,6 +84,21 @@ namespace DD2Bridge
         {
             _inventoryReadyScreen = null;
             _inventoryReadySent = false;
+            _inventoryLastReadySignature = null;
+        }
+
+        private static string GetInventoryReadySignature(JObject ready)
+        {
+            // Publish one READY per meaningful inventory state, not per probe.
+            // Overfill and inventory UI availability independently change the
+            // player's available actions; counts keep reported capacity fresh.
+            return string.Format(
+                "{0}|{1}|{2}|{3}|{4}",
+                (string)ready["frontend_state"],
+                (bool)ready["inventory_ui_open"],
+                (int)ready["inventory_limit"],
+                (int)ready["filled_slots"],
+                (int)ready["overfilled_count"]);
         }
 
         private JObject BuildInventoryReadyMessage()
@@ -139,15 +155,14 @@ namespace DD2Bridge
                 return true;
             }
 
-            // In the Inn the player inventory is one tab of the persistent Inn
-            // hub, not a modal foreground decision surface.  The InventoryUiBhv
-            // may remain active/open while the Inn itself still owns the semantic
-            // frontend.  Do not let that tab mask State: inn.
-            //
-            // An overfilled inventory was handled above and remains authoritative
-            // because it genuinely blocks progression.
-            if (GameModeMgr.CurrentMode == GameModeType.INN)
+            // Inn and roadside store both show a persistent player inventory
+            // alongside their own native UI.  An ordinary inventory pane is
+            // not a modal choice and must not hide their real READY boundary.
+            // Overfill was handled above: it remains the blocking foreground.
+            if (GameModeMgr.CurrentMode == GameModeType.INN ||
+                GetStableStoreBoundary() != null)
             {
+                ResetInventoryBoundary();
                 return false;
             }
 
@@ -162,13 +177,26 @@ namespace DD2Bridge
                 return false;
             }
 
-            if (_inventoryReadySent)
+            // A previously announced normal inventory must not suppress a
+            // later forced inventory_overfilled boundary. Also re-announce
+            // when the native UI opens and discard_item becomes available.
+            bool previouslySent = _inventoryReadySent;
+            UiScreenBhv previousScreen = _inventoryReadyScreen;
+            JObject ready = BuildInventoryReadyMessage();
+            string signature = GetInventoryReadySignature(ready);
+
+            if (previouslySent &&
+                ReferenceEquals(previousScreen, _inventoryReadyScreen) &&
+                signature == _inventoryLastReadySignature)
             {
+                // A transient UI probe can reset the ready latch even when the
+                // foreground semantics did not change.
+                _inventoryReadySent = true;
                 return true;
             }
 
-            JObject ready = BuildInventoryReadyMessage();
             _inventoryReadySent = true;
+            _inventoryLastReadySignature = signature;
             _hostReadyCatchupRequested = false;
 
             Logger.LogInfo(
@@ -190,6 +218,7 @@ namespace DD2Bridge
 
             JObject ready = BuildInventoryReadyMessage();
             _inventoryReadySent = true;
+            _inventoryLastReadySignature = GetInventoryReadySignature(ready);
 
             Logger.LogInfo(
                 $"READY catch-up: {ready["frontend_state"]}");

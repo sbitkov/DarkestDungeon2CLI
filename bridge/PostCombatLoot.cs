@@ -172,14 +172,29 @@ namespace DD2Bridge
 
                 hasValidLoot = true;
 
-                loot.Add(
-                    new JObject
-                    {
-                        ["slot"] = slot,
-                        ["item_id"] = definition.m_id,
-                        ["qty"] = qty,
-                        ["can_take"] = canTake
-                    });
+                JObject itemState = new JObject
+                {
+                    ["slot"] = slot,
+                    ["item_id"] = definition.m_id,
+                    ["qty"] = qty,
+                    // Native single-item transfer checks CanAdd, which does not
+                    // allocate overflow slots even for player inventory.
+                    ["can_take"] = canTake
+                };
+
+                if (!canTake)
+                {
+                    itemState["cannot_take_reason"] = playerInventory == null
+                        ? "player_inventory_unavailable"
+                        : "insufficient_inventory_capacity";
+                    // Native Take All follows ItemInventory.TryTakeAllFrom,
+                    // which permits player inventory overflow. This is NOT a
+                    // promise that the loot screen will close automatically.
+                    itemState["can_take_via_take_all"] =
+                        playerInventory != null;
+                }
+
+                loot.Add(itemState);
 
                 if (canTake)
                 {
@@ -201,6 +216,7 @@ namespace DD2Bridge
                     new JObject
                     {
                         ["action"] = "take_all",
+                        ["may_overfill_inventory"] = true,
                         ["consumes_boundary"] = true
                     });
             }
@@ -319,11 +335,20 @@ namespace DD2Bridge
             ItemInventory playerInventory =
                 Singleton<GameTypeMgr>.Instance.PlayerInventory;
 
-            if (playerInventory == null ||
-                !playerInventory.CanAdd(definition, qty))
+            if (playerInventory == null)
             {
                 request.Response =
-                    $"ERROR: loot slot {slot} cannot currently be taken";
+                    "ERROR: player_inventory_unavailable; cannot take loot item";
+                return;
+            }
+
+            if (!playerInventory.CanAdd(definition, qty))
+            {
+                request.Response =
+                    "ERROR: insufficient_inventory_capacity_for_single_item; " +
+                    $"loot slot {slot} cannot be transferred individually. " +
+                    "Use take_all to collect with possible inventory overflow, " +
+                    "or continue to leave remaining loot.";
                 return;
             }
 

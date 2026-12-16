@@ -219,8 +219,12 @@ namespace DD2Bridge
                         // capacity is exceeded, DD2 may leave loot UI open
                         // while inventory overflow is resolved.
                         ["supports_inventory_overflow"] = playerInventory != null,
-                        ["may_overfill_inventory"] = anySingleItemBlockedByCapacity,
-                        ["may_keep_loot_screen_open"] = anySingleItemBlockedByCapacity,
+                        // Multiple items can overflow in aggregate even if
+                        // each item individually passes CanAdd right now.
+                        ["may_overfill_inventory"] = playerInventory != null,
+                        ["may_keep_loot_screen_open"] = playerInventory != null,
+                        ["single_item_capacity_blocked"] =
+                            anySingleItemBlockedByCapacity,
                         ["consumes_boundary"] = true
                     });
             }

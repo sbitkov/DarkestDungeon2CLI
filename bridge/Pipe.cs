@@ -296,6 +296,14 @@ namespace DD2Bridge
             {
                 HandleCurrentState(request);
             }
+            else if (request.Command == "lair-progress-continue")
+            {
+                HandleLairProgressChoice(request, true);
+            }
+            else if (request.Command == "lair-progress-leave")
+            {
+                HandleLairProgressChoice(request, false);
+            }
             else if (request.Command == "node-entry-enter")
             {
                 HandleNodeEntryEnter(request);
@@ -1073,6 +1081,13 @@ namespace DD2Bridge
 
             _hostReadyCatchupRequested = false;
 
+            // A Lair continuation dialog is a modal combat foreground and
+            // must be rediscovered before looking for a combat turn boundary.
+            if (TryProcessLairProgressCatchup())
+            {
+                return;
+            }
+
             // Catch-up uses the same foreground ownership rule as passive
             // discovery. Never rediscover dormant DRIVING UI through a combat.
             if (IsCombatForegroundActive())
@@ -1395,6 +1410,17 @@ namespace DD2Bridge
 
             string action = (string)message["action"];
 
+            if (action == "continue_lair" || action == "leave_lair")
+            {
+                Logger.LogInfo("COMMAND lair_progress: " + action);
+                QueueIncomingRequest(new BridgeRequest
+                {
+                    Command = action == "continue_lair"
+                        ? "lair-progress-continue"
+                        : "lair-progress-leave"
+                });
+                return;
+            }
 
             if (action == "map")
             {

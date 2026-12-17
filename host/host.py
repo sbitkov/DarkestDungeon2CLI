@@ -1015,7 +1015,7 @@ def read_command(session_state=None):
                 print("No frontend snapshot is available.")
             continue
 
-        if text == "state" and frontend_state == "inn":
+        if text == "state" and frontend_state in {"inn", "store"}:
             return {"type": "command", "action": "state"}
 
         if text == "state" and frontend_state:
@@ -5052,6 +5052,11 @@ def run_session(pipe):
             waiting_for_command = True
 
         elif message_type == "store_state":
+            if (message.get("frontend_state") == "store" and
+                    isinstance(message.get("items"), list) and
+                    isinstance(message.get("available_actions"), list)):
+                session_state["frontend_snapshot"] = message
+
             snapshot = session_state.get("frontend_snapshot")
 
             if (

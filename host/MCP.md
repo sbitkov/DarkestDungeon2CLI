@@ -84,9 +84,29 @@ Use a separate test run or backup outside the research expedition; do not make t
 5. Where two or more candidates exist, test random recruit and verify the actual returned hero was offered; where only one exists, verify random is absent and rejected. Verify bounty-hunter hire remains separate.
 6. Restart/reconnect at the inn after recruitment; verify native roster and current snapshot agree, and normal rest, route, mastery and embark remain usable.
 
+## Roadside store recovery (v0.0.58)
+
+At an open ordinary roadside store, `ddcli_state()` now returns the active
+store's current items and actions as a canonical `state` snapshot. The
+`store_state` query and a purchase also return a complete store snapshot
+marked `frontend_state: "store"`; MCP updates the decision cache from this
+explicit boundary, not from a legacy unlabelled store event. The text CLI
+also sends a live `state` request in the store.
+
+The verified read-only commands `map`, `equipment_state`, `inspect_hero`,
+`inn_hire_inspect` and `store_state` do not independently invalidate the latest
+decision boundary. Detached observations cannot clear an already stale
+snapshot; use a live `state` or the explicit active store snapshot. Purchase
+remains non-retryable on uncertain outcomes.
+
+Live regression (RUN-002 blocker): at the roadside store, request `state`,
+then read-only queries, then `state` again; confirm the frontend is store and
+the action list is fresh. Make a normal purchase only if chosen by the agent;
+verify the updated stock/actions and leave without a stale snapshot.
+
 ## Command outcome and recovery semantics (post-RC1 experimental)
 
-The v0.0.57 bridge protocol **does not** echo a command ID, and therefore the host **cannot prove** that a later READY or gameplay event was caused by a particular command. In particular a skill may execute but the MCP wait for the next READY can time out. The adapter deliberately does **not** claim exactly-once execution.
+The v0.0.58 bridge protocol **does not** echo a command ID, and therefore the host **cannot prove** that a later READY or gameplay event was caused by a particular command. In particular a skill may execute but the MCP wait for the next READY can time out. The adapter deliberately does **not** claim exactly-once execution.
 
 `ddcli_command` now returns a structured object even when the **post-send** wait times out or the Named Pipe disconnects:
 

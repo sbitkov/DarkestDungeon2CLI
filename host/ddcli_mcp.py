@@ -70,6 +70,18 @@ class GameSession:
             if message.get("type") == "status" and message.get("activity") == "driving":
                 break
 
+    @staticmethod
+    def _is_boundary_snapshot(message):
+        # v0.0.58 explicitly labels the complete active-store snapshot
+        # emitted on query/purchase. Legacy store_state had no frontend
+        # marker and cannot safely replace/refresh a decision boundary.
+        return message.get("type") in ("ready", "state") or (
+            message.get("type") == "store_state"
+            and message.get("frontend_state") == "store"
+            and isinstance(message.get("items"), list)
+            and isinstance(message.get("available_actions"), list)
+        )
+
     def _record(self, message):
         kind = message.get("type")
         if kind == "bridge_info":
@@ -81,7 +93,7 @@ class GameSession:
         # Data query snapshots (inventory_state, map_state, etc.) describe
         # a subsystem, not the current decision boundary. They must never
         # replace a previously observed READY or clear its stale marker.
-        if kind in ("ready", "state"):
+        if self._is_boundary_snapshot(message):
             self.snapshot = message
             self.snapshot_sequence = self.sequence + 1
             self.snapshot_stale = False
@@ -141,7 +153,7 @@ class GameSession:
     def _exchange(self, action, arguments=None):
         """Return observed evidence, never infer exactly-once execution from a READY.
 
-        The v0.0.57 bridge does not echo a command ID. A timeout after sending
+        The v0.0.58 bridge does not echo a command ID. A timeout after sending
         can mean the game executed the action but did not produce a new READY.
         Return an explicit unknown result with all observed events instead of
         raising and losing the event cursor. Do not automatically retry.
@@ -151,7 +163,10 @@ class GameSession:
             self._drain()
             start_sequence = self.sequence
             reserve_queries = {"replacement", "inn_replacement_state", "inn_replacement_inspect"}
-            nontransition_queries = reserve_queries | {"travelogue"}
+            nontransition_queries = reserve_queries | {
+                "travelogue", "map", "equipment_state", "inspect_hero",
+                "inn_hire_inspect", "store_state",
+            }
             read_only = action in {"state", "inventory"} | nontransition_queries
             # A write failure can occur after some bytes reached the pipe.
             # Treat it as an uncertain outcome, not as a safe failure.
@@ -221,7 +236,7 @@ class GameSession:
                 m.get("type") in fresh_types for m in messages
             )
             current_frontend_observed = any(
-                m.get("type") in ("ready", "state") for m in messages
+                self._is_boundary_snapshot(m) for m in messages
             )
             result = {
                 "messages": messages,

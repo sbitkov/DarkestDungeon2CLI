@@ -42,6 +42,10 @@ class InnReplacementCliTests(unittest.TestCase):
     def test_live_inn_state(self):
         self.assertEqual(self.command("state"), {"type": "command", "action": "state"})
 
+    def test_live_store_state(self):
+        self.session["frontend_snapshot"] = {"frontend_state": "store"}
+        self.assertEqual(self.command("state"), {"type": "command", "action": "state"})
+
     def test_inspect_valid_candidate(self):
         self.assertEqual(self.command("inspect_replacement 82"),
                          {"type": "command", "action": "inn_replacement_inspect", "actor_guid": 82})

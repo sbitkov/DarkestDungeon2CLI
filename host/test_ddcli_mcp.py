@@ -130,6 +130,105 @@ class BridgeSessionTests(unittest.TestCase):
         self.assertFalse(result["retry_safe"])
         self.assertTrue(result["snapshot_stale"])
 
+    def test_store_read_only_queries_do_not_invalidate_ready(self):
+        class QueryPipe(FakePipe):
+            def write(self, data):
+                value = json.loads(data.decode("utf-8"))
+                self.writes.append(value)
+                kind = {"map": "map_state", "equipment_state": "equipment_state",
+                        "inspect_hero": "hero_inspection",
+                        "inn_hire_inspect": "hero_inspection"}[value["action"]]
+                self.inbox.put(("message", {"type": kind}))
+                return len(data)
+
+        self.game.snapshot = {"type": "ready", "frontend_state": "store"}
+        self.game.sequence = self.game.snapshot_sequence = 548
+        self.game.pipe = QueryPipe(self.game.inbox)
+        for action in ("map", "equipment_state", "inspect_hero", "inn_hire_inspect"):
+            with self.subTest(action=action):
+                result = self.game._exchange(action)
+                self.assertTrue(result["retry_safe"])
+                self.assertTrue(result["read_only_query"])
+                self.assertFalse(result["snapshot_stale"])
+                self.assertEqual(result["snapshot_sequence"], 548)
+                self.assertEqual(result["frontend_state"], "store")
+
+    def test_store_queries_preserve_stale_until_live_state(self):
+        class QueryPipe(FakePipe):
+            def write(self, data):
+                value = json.loads(data.decode("utf-8"))
+                if value["action"] == "map":
+                    msg = {"type": "map_state"}
+                else:
+                    msg = {"type": "state", "frontend_state": "store",
+                           "items": [], "available_actions": [{"action": "leave"}]}
+                self.inbox.put(("message", msg))
+                return len(data)
+
+        self.game.snapshot = {"type": "ready", "frontend_state": "store"}
+        self.game.snapshot_stale = True
+        self.game.pipe = QueryPipe(self.game.inbox)
+        self.assertTrue(self.game._exchange("map")["snapshot_stale"])
+        result = self.game._exchange("state")
+        self.assertFalse(result["snapshot_stale"])
+        self.assertEqual(result["frontend_state_source"], "fresh")
+        self.assertEqual(self.game.snapshot["available_actions"], [{"action": "leave"}])
+
+    def test_store_state_and_purchases_refresh_canonical_boundary(self):
+        class StorePipe(FakePipe):
+            def write(self, data):
+                command = json.loads(data.decode("utf-8"))
+                self.writes.append(command)
+                qty = 1 if command["action"] == "store_state" else 0
+                self.inbox.put(("message", {
+                    "type": "store_state", "frontend_state": "store",
+                    "items": [{"slot": 2, "qty": qty}] if qty else [],
+                    "available_actions": ([{"action": "buy", "slot": 2}] if qty else [])
+                                         + [{"action": "leave"}],
+                }))
+                return len(data)
+
+        self.game.snapshot = {"type": "ready", "frontend_state": "store"}
+        self.game.snapshot_stale = True
+        self.game.pipe = StorePipe(self.game.inbox)
+        result = self.game._exchange("store_state")
+        self.assertTrue(result["retry_safe"])
+        self.assertFalse(result["snapshot_stale"])
+        self.assertEqual(result["frontend_state_source"], "fresh")
+        result = self.game._exchange("buy", {"slot": 2})
+        self.assertFalse(result["retry_safe"])
+        self.assertFalse(result["snapshot_stale"])
+        self.assertFalse(result["command_completion_confirmed"])
+        self.assertEqual(self.game.snapshot["items"], [])
+        self.assertEqual(self.game.snapshot["available_actions"], [{"action": "leave"}])
+
+    def test_legacy_or_incomplete_store_state_does_not_clear_staleness(self):
+        self.game.snapshot = {"type": "ready", "frontend_state": "store"}
+        self.game.snapshot_stale = True
+        for message in (
+            {"type": "store_state", "items": [], "available_actions": []},
+            {"type": "store_state", "frontend_state": "store"},
+        ):
+            self.game._record(message)
+            self.assertTrue(self.game.snapshot_stale)
+            self.assertEqual(self.game.snapshot["type"], "ready")
+
+    def test_rejected_read_only_inspection_preserves_fresh_ready(self):
+        class RejectPipe(FakePipe):
+            def write(self, data):
+                self.inbox.put(("message", {
+                    "type": "error", "code": "command_rejected",
+                    "message": "inspection not available here",
+                }))
+                return len(data)
+
+        self.game.snapshot = {"type": "ready", "frontend_state": "store"}
+        self.game.pipe = RejectPipe(self.game.inbox)
+        result = self.game._exchange("inspect_hero", {"actor_guid": 12})
+        self.assertTrue(result["retry_safe"])
+        self.assertFalse(result["snapshot_stale"])
+        self.assertFalse(result["refresh_succeeded"])
+
     def test_action_arguments_pass_through_unmodified(self):
         self.game._exchange("skill", {
             "performer_guid": 12, "skill_id": "Strike", "target_guid": 23,

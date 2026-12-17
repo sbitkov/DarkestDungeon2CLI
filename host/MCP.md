@@ -50,7 +50,7 @@ If the current Codex environment restricts access to the Windows Named Pipe, MCP
 ## Tools
 
 - `ddcli_status()` — process connection status, last observed frontend, bridge version and latest message cursor. Connects on first use and reports errors if the pipe is inaccessible.
-- `ddcli_state()` — sends the bridge-native `state` command. When the bridge rejects a refresh (for example, the inn is not supported by `HandleCurrentState`), the result explicitly reports `refresh_succeeded: false`, the error, and `frontend_state_source: last_observed`.
+- `ddcli_state()` — sends the bridge-native `state` command. When the bridge rejects a refresh (for example, the game is transitioning or a modal screen has not been supported), the result explicitly reports `refresh_succeeded: false`, the error, and `frontend_state_source: last_observed`.
 - `ddcli_command(action, arguments={})` — sends `{"type":"command","action":"..."}` with the provided action arguments directly to the existing bridge. This is **not** the human CLI's text alias parser. For combat, the bridge accepts **`action="skill"`** and `arguments={"performer_guid":<current_actor_guid>,"skill_id":"<skill_id>","target_guid":<one of targets>}`. Combat `available_actions` currently lists the skill and eligible targets, **not** the command envelope; see the example below.
 - `ddcli_snapshot()` — return the most recent bridge-emitted READY/state snapshot without sending a new command. **Cached, not a live refresh**; use when the bridge does not support `state` in the current frontend.
 - `travelogue` while at `inn` is a **read-only journal query**, returning `inn_travelogue_state`. It does **not** change the frontend or require a back action. The MCP adapter keeps the last `inn` READY as the decision snapshot and labels the response `read_only_query: true`. This is distinct from the actual `inn_travelogue` UI decision boundary, whose READY advertises `continue_travelogue` when applicable.
@@ -58,9 +58,35 @@ If the current Codex environment restricts access to the Windows Named Pipe, MCP
 
 Each tool call is serialized against the same pipe connection. The bridge continues to validate game actions; no tool bypasses player-visible DDCLI rules. An action waits for a response boundary (READY, state, error or driving status), with a bounded timeout.
 
+## Inn reserve recruitment (v0.0.57)
+
+This is the ordinary reserve-hero screen behind an empty inn chair, **not** bounty-hunter hire. Supported only in Confessions/Expedition and at the normal stable inn decision boundary. READY/state contains a `replacement` object with the four zero-based chair slots, occupant GUIDs, recruitability, the candidates actually offered by the game's replacement roster, and allowed command combinations. A blocked or full party exposes no recruit commands.
+
+| Human CLI | Bridge/MCP action | Arguments |
+|---|---|---|
+| `replacement` | `replacement` (alias `inn_replacement_state`) | {} |
+| `inspect_replacement <guid>` | `inn_replacement_inspect` | {"actor_guid": GUID} |
+| `recruit <guid> <slot>` | `inn_replacement_recruit` | {"actor_guid": GUID, "slot": SLOT} |
+| `recruit_random <slot>` | `inn_replacement_recruit` | {"actor_guid": 0, "slot": SLOT} |
+
+The query and inspection do not move the frontend and are retry-safe; no back/confirm step is needed. Recruitment is a committing action. It validates the offered candidate/chair again on the game thread and only permits random when the real screen would offer it (>1 candidates). It uses the game's native `AddReplacementActorToParty(guid, 0, slot)` and the selected chair's native spawn/refresh path. A result includes the actually added GUID, slot, roster GUIDs and roster/position confirmation; wait for the following inn READY before proceeding. If READY is missing, do not blindly retry; inspect events, request `ddcli_state` at the stable normal inn and check the party. A failed presentation refresh is not proof recruitment failed.
+
+The bridge does not change saves directly, invent reserve heroes, inspect IDLE/HIRE candidates or remove surviving heroes. Kingdoms and replacement of a living hero are deliberately out of scope.
+
+### Live acceptance checklist (not yet executed)
+
+Use a separate test run or backup outside the research expedition; do not make test recruits in a live agent run.
+
+1. Stable inn with one or more vacant seats and a reserve offer: compare all four slots and candidate GUIDs/classes with the native plus screen. Query repeatedly; the roster must not change.
+2. Inspect an offered candidate. Inspect a party/unknown GUID and submit an occupied/out-of-range chair; each invalid command must be rejected without roster changes.
+3. Recruit to a non-first vacant seat. Verify the same exact chair, the actual new GUID and position, one added party member, no displaced survivors, and the next READY (then live state). Check the native UI/skills/equipment.
+4. Repeat recruitment until full or reserve exhausted. Previously recruited GUIDs and occupied seats must not remain in available actions. Verify no fifth hero can be added.
+5. Where two or more candidates exist, test random recruit and verify the actual returned hero was offered; where only one exists, verify random is absent and rejected. Verify bounty-hunter hire remains separate.
+6. Restart/reconnect at the inn after recruitment; verify native roster and current snapshot agree, and normal rest, route, mastery and embark remain usable.
+
 ## Command outcome and recovery semantics (post-RC1 experimental)
 
-The v0.0.56 bridge protocol **does not** echo a command ID, and therefore the host **cannot prove** that a later READY or gameplay event was caused by a particular command. In particular a skill may execute but the MCP wait for the next READY can time out. The adapter deliberately does **not** claim exactly-once execution.
+The v0.0.57 bridge protocol **does not** echo a command ID, and therefore the host **cannot prove** that a later READY or gameplay event was caused by a particular command. In particular a skill may execute but the MCP wait for the next READY can time out. The adapter deliberately does **not** claim exactly-once execution.
 
 `ddcli_command` now returns a structured object even when the **post-send** wait times out or the Named Pipe disconnects:
 

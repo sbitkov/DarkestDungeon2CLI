@@ -1106,6 +1106,15 @@ namespace DD2Bridge
                 return;
             }
 
+            if (CanQueryInnReplacementBoundary())
+            {
+                JObject state = BuildInnReadyMessage();
+                state["type"] = "state";
+                QueueOutgoingMessage(state);
+                request.Response = "OK";
+                return;
+            }
+
             if (GameModeMgr.CurrentMode == GameModeType.COMBAT)
             {
                 HandleCombatState(request);

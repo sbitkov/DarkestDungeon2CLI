@@ -141,7 +141,7 @@ class GameSession:
     def _exchange(self, action, arguments=None):
         """Return observed evidence, never infer exactly-once execution from a READY.
 
-        The v0.0.56 bridge does not echo a command ID. A timeout after sending
+        The v0.0.57 bridge does not echo a command ID. A timeout after sending
         can mean the game executed the action but did not produce a new READY.
         Return an explicit unknown result with all observed events instead of
         raising and losing the event cursor. Do not automatically retry.
@@ -150,7 +150,9 @@ class GameSession:
             self._connect()
             self._drain()
             start_sequence = self.sequence
-            read_only = action in ("state", "travelogue", "inventory")
+            reserve_queries = {"replacement", "inn_replacement_state", "inn_replacement_inspect"}
+            nontransition_queries = reserve_queries | {"travelogue"}
+            read_only = action in {"state", "inventory"} | nontransition_queries
             # A write failure can occur after some bytes reached the pipe.
             # Treat it as an uncertain outcome, not as a safe failure.
             transport_failure = None
@@ -180,7 +182,7 @@ class GameSession:
                     break
                 if kind in (
                     "state", "map_state", "hero_inspection", "inventory_state",
-                    "equipment_state", "inn_hire_state", "inn_items_state",
+                    "equipment_state", "inn_hire_state", "inn_replacement_state", "inn_items_state",
                     "inn_route_choice_state", "inn_wainwright_state",
                     "inn_mastery_state", "inn_store_state",
                     "inn_travelogue_state", "inn_end_expedition_state",
@@ -209,7 +211,7 @@ class GameSession:
 
             fresh_types = {
                 "ready", "state", "map_state", "hero_inspection",
-                "inventory_state", "equipment_state", "inn_hire_state",
+                "inventory_state", "equipment_state", "inn_hire_state", "inn_replacement_state",
                 "inn_items_state", "inn_route_choice_state",
                 "inn_wainwright_state", "inn_mastery_state",
                 "inn_store_state", "inn_travelogue_state",
@@ -235,9 +237,9 @@ class GameSession:
                     "fresh" if refresh_succeeded and current_frontend_observed
                     else "last_observed"
                 ),
-                "read_only_query": action == "travelogue",
+                "read_only_query": action in nontransition_queries,
                 "frontend_transition": (
-                    "none" if action == "travelogue" and error is None
+                    "none" if action in nontransition_queries and error is None
                     else "not_determined"
                 ),
                 "snapshot_sequence": self.snapshot_sequence,

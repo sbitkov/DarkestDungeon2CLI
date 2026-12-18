@@ -491,6 +491,20 @@ namespace DD2Bridge
             {
                 HandleInnRouteBack(request);
             }
+            else if (request.Command == "inn-replacement-state")
+            {
+                HandleInnReplacementState(request);
+            }
+            else if (request.Command.StartsWith("inn-replacement-inspect "))
+            {
+                HandleInnReplacementInspect(
+                    request, request.Command.Substring("inn-replacement-inspect ".Length));
+            }
+            else if (request.Command.StartsWith("inn-replacement-recruit "))
+            {
+                HandleInnReplacementRecruit(
+                    request, request.Command.Substring("inn-replacement-recruit ".Length));
+            }
             else if (request.Command == "inn-hire-state")
             {
                 HandleInnHireState(request);
@@ -2641,6 +2655,41 @@ namespace DD2Bridge
                     {
                         Command = "inn-wainwright-back"
                     });
+                return;
+            }
+
+            if (action == "replacement" || action == "inn_replacement_state")
+            {
+                QueueIncomingRequest(new BridgeRequest { Command = "inn-replacement-state" });
+                return;
+            }
+
+            if (action == "inn_replacement_inspect" || action == "inn_replacement_recruit")
+            {
+                uint guid;
+                int slot = -1;
+                bool recruit = action == "inn_replacement_recruit";
+                if (message["actor_guid"] == null ||
+                    !uint.TryParse(message["actor_guid"].ToString(), out guid) ||
+                    (!recruit && guid == 0) ||
+                    (recruit && (message["slot"] == null ||
+                        !int.TryParse(message["slot"].ToString(), out slot) ||
+                        slot < 0 || slot >= 4)))
+                {
+                    QueueOutgoingMessage(new JObject
+                    {
+                        ["type"] = "error",
+                        ["code"] = "invalid_command",
+                        ["message"] = "replacement requires actor_guid and, for recruitment, a slot from 0 to 3"
+                    });
+                    return;
+                }
+                QueueIncomingRequest(new BridgeRequest
+                {
+                    Command = recruit
+                        ? "inn-replacement-recruit " + guid + " " + slot
+                        : "inn-replacement-inspect " + guid
+                });
                 return;
             }
 

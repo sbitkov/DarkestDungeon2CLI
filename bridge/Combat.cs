@@ -1044,6 +1044,22 @@ namespace DD2Bridge
                 return;
             }
 
+            // The roadside store is a foreground decision surface. It must
+            // outrank any dormant underlying node or stagecoach widgets.
+            if (GameModeMgr.CurrentMode == GameModeType.DRIVING &&
+                !IsCombatForegroundActive())
+            {
+                StoreBoundary store = GetStableStoreBoundary();
+                if (store != null)
+                {
+                    JObject state = BuildStoreReadyMessage(store);
+                    state["type"] = "state";
+                    QueueOutgoingMessage(state);
+                    request.Response = "OK";
+                    return;
+                }
+            }
+
             UiScreenBhv nodeScreen;
             EnterNodeScreenWidgetBhv nodeWidget;
             EnterNodeScreenPushParams nodeParams;
@@ -1100,6 +1116,15 @@ namespace DD2Bridge
             if (GetStableMainMenuScreen() != null)
             {
                 JObject state = BuildMainMenuReadyMessage();
+                state["type"] = "state";
+                QueueOutgoingMessage(state);
+                request.Response = "OK";
+                return;
+            }
+
+            if (CanQueryInnReplacementBoundary())
+            {
+                JObject state = BuildInnReadyMessage();
                 state["type"] = "state";
                 QueueOutgoingMessage(state);
                 request.Response = "OK";

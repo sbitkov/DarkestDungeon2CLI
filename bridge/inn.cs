@@ -11,7 +11,7 @@ namespace DD2Bridge
 
         private JObject BuildInnReadyMessage()
         {
-            return new JObject
+            JObject ready = new JObject
             {
                 ["type"] = "ready",
                 ["frontend_state"] = "inn",
@@ -68,6 +68,27 @@ namespace DD2Bridge
                         }
                     }
             };
+            // Keep this an inn query, not an artificial frontend transition.
+            JObject replacement = BuildInnReplacementState();
+            ready["replacement"] = replacement;
+            JArray actions = (JArray)ready["available_actions"];
+            if ((bool)replacement["available"])
+            {
+                foreach (JToken action in replacement["available_actions"])
+                    actions.Add(action.DeepClone());
+            }
+            else
+            {
+                actions.Add(new JObject
+                {
+                    ["action"] = "replacement",
+                    ["available"] = true,
+                    ["recruitment_available"] = false,
+                    ["recruitment_blocked_reason"] = replacement["blocked_reason"].DeepClone(),
+                    ["consumes_boundary"] = false
+                });
+            }
+            return ready;
         }
 
         private bool IsStableInn()
@@ -85,8 +106,12 @@ namespace DD2Bridge
             if (!IsStableInn())
             {
                 _innReadySent = false;
+                _innReplacementRefreshPending = false;
                 return;
             }
+
+            if (IsInnReplacementRefreshPending())
+                return;
 
             if (_innEmbarkReturnPending)
             {
@@ -119,6 +144,9 @@ namespace DD2Bridge
             {
                 return false;
             }
+
+            if (IsInnReplacementRefreshPending())
+                return true;
 
             _innReadySent = true;
 

@@ -1015,6 +1015,9 @@ def read_command(session_state=None):
                 print("No frontend snapshot is available.")
             continue
 
+        if text == "state" and frontend_state in {"inn", "store"}:
+            return {"type": "command", "action": "state"}
+
         if text == "state" and frontend_state:
             # Frontend READY already is the authoritative snapshot for the
             # current decision boundary. Do not route this through the legacy
@@ -1392,6 +1395,33 @@ def read_command(session_state=None):
                 "type": "command",
                 "action": "route",
             }
+
+        if frontend_state == "inn":
+            if text == "replacement":
+                return {"type": "command", "action": "replacement"}
+            replacement = snapshot.get("replacement") or {}
+            offered = replacement.get("available_actions") or []
+            inspect_match = re.fullmatch(r"inspect_replacement\s+(\d+)", text)
+            if inspect_match:
+                guid = int(inspect_match.group(1))
+                if not any(a.get("action") == "inn_replacement_inspect" and
+                           a.get("actor_guid") == guid for a in offered):
+                    print("That reserve candidate is not currently offered. Use replacement.")
+                    continue
+                return {"type": "command", "action": "inn_replacement_inspect",
+                        "actor_guid": guid}
+            recruit_match = re.fullmatch(r"recruit\s+(\d+)\s+(\d+)", text)
+            random_match = re.fullmatch(r"recruit_random\s+(\d+)", text)
+            if recruit_match or random_match:
+                guid = int(recruit_match.group(1)) if recruit_match else 0
+                slot = int(recruit_match.group(2)) if recruit_match else int(random_match.group(1))
+                if not any(a.get("action") == "inn_replacement_recruit" and
+                           a.get("actor_guid") == guid and a.get("slot") == slot
+                           for a in offered):
+                    print("That candidate/chair combination is not available. Use replacement.")
+                    continue
+                return {"type": "command", "action": "inn_replacement_recruit",
+                        "actor_guid": guid, "slot": slot}
 
         if frontend_state == "inn" and text in {"hire", "bounty_hunter"}:
             offer = next((a for a in (snapshot.get("available_actions") or [])
@@ -2544,6 +2574,30 @@ def _print_inn_item_preview(item, actions):
     print()
 
 
+def _print_inn_replacement(state):
+    print("Reserve recruitment (chair slots 0-3):")
+    for seat in state.get("seats") or []:
+        label = "empty" if seat.get("vacant") else (
+            seat.get("actor_name") or seat.get("actor_data_id") or "?")
+        print(f"  slot {seat.get('slot')}: {label}")
+    if not state.get("available"):
+        print(f"  unavailable: {state.get('blocked_reason') or 'not offered'}")
+    else:
+        for c in state.get("candidates") or []:
+            print(f"  candidate [{c.get('actor_guid')}] {c.get('actor_name') or c.get('actor_data_id')}")
+        print("Commands:")
+        for action in state.get("available_actions") or []:
+            if action.get("action") == "inn_replacement_inspect":
+                print(f"  inspect_replacement {action['actor_guid']}")
+            elif action.get("action") == "inn_replacement_recruit":
+                if action["actor_guid"] == 0:
+                    print(f"  recruit_random {action['slot']}")
+                else:
+                    print(f"  recruit {action['actor_guid']} {action['slot']}")
+    print("  replacement  - refresh reserve recruitment")
+    print()
+
+
 def print_frontend_snapshot(message, heading):
     frontend_state = message.get("frontend_state")
 
@@ -2656,6 +2710,8 @@ def print_frontend_snapshot(message, heading):
                   if isinstance(a, dict) and a.get("action") == "hire"]
         print("Bounty hunter: " + ("AVAILABLE (hire)" if offers and offers[0].get("available") else "not offered"))
         print()
+        if "replacement" in message:
+            _print_inn_replacement(message["replacement"])
 
     if frontend_state == "inn_hire":
         print()
@@ -4796,6 +4852,27 @@ def run_session(pipe):
             )
             waiting_for_command = True
 
+        elif message_type == "inn_replacement_state":
+            snapshot = session_state.get("frontend_snapshot") or {}
+            if snapshot.get("frontend_state") == "inn":
+                snapshot["replacement"] = message
+                old = [a for a in snapshot.get("available_actions") or []
+                       if a.get("action") not in {"replacement", "inn_replacement_inspect", "inn_replacement_recruit"}]
+                snapshot["available_actions"] = old + (message.get("available_actions") or [
+                    {"action": "replacement", "consumes_boundary": False}])
+            _print_inn_replacement(message)
+            waiting_for_command = True
+
+        elif message_type == "inn_replacement_result":
+            print()
+            print("RESERVE RECRUITMENT OUTCOME")
+            print(f"Added: [{message.get('added_actor_guid')}] in slot {message.get('slot')}")
+            print(f"Roster confirmed: {message.get('roster_confirmed')}")
+            print(f"Position confirmed: {message.get('placement_confirmed')}")
+            print("Party GUIDs:", message.get("party_actor_guids"))
+            print()
+            # Wait for the subsequent inn READY, not just this result.
+
         elif message_type == "inn_hire_state":
             session_state.pop("inn_hire_selected", None)
             hire_snapshot = {
@@ -4975,6 +5052,11 @@ def run_session(pipe):
             waiting_for_command = True
 
         elif message_type == "store_state":
+            if (message.get("frontend_state") == "store" and
+                    isinstance(message.get("items"), list) and
+                    isinstance(message.get("available_actions"), list)):
+                session_state["frontend_snapshot"] = message
+
             snapshot = session_state.get("frontend_snapshot")
 
             if (

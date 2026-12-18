@@ -42,8 +42,11 @@ namespace DD2Bridge
                 return null;
             }
 
-            UiScreenBhv screen =
-                SingletonMonoBehaviour<CommonUiBhv>.Instance.GetActiveStoreInstance();
+            var ui = SingletonMonoBehaviour<CommonUiBhv>.Instance;
+            if (ui.IsConfirmationDialogActive || ui.ActiveCharacterSheetActorGuid != 0)
+                return null;
+
+            UiScreenBhv screen = ui.GetActiveStoreInstance();
 
             if (screen == null ||
                 screen.gameObject == null ||
@@ -254,6 +257,9 @@ namespace DD2Bridge
                 new JObject
                 {
                     ["type"] = "store_state",
+                    // This is a complete snapshot of the active store
+                    // boundary, not a detached inventory data response.
+                    ["frontend_state"] = "store",
                     ["items"] = state["items"],
                     ["available_actions"] = state["available_actions"]
                 });
@@ -373,7 +379,12 @@ namespace DD2Bridge
 
             itemBhv.OnTryBuyItem();
 
-            QueueStoreState(boundary);
+            // Revalidate the foreground after a potentially mutating action.
+            // If it disappeared, wait for the next observed boundary instead
+            // of publishing a stale shop as fresh.
+            StoreBoundary updated = GetStableStoreBoundary();
+            if (updated != null)
+                QueueStoreState(updated);
             request.Response = "OK";
         }
 

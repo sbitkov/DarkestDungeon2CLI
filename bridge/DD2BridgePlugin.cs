@@ -45,7 +45,7 @@ namespace DD2Bridge
     [BepInPlugin("dd2.agent.bridge", "DD2 Agent Bridge", BridgeVersion)]
     public sealed partial class DD2BridgePlugin : BaseUnityPlugin
     {
-        private const string BridgeVersion = "0.0.56";
+        private const string BridgeVersion = "0.0.58";
         private string _lastState;
         private Thread _pipeThread;
         private volatile bool _pipeRunning;
